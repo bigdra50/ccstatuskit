@@ -22,6 +22,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   that window, and a drifted `resets_at` (float or RFC 3339 string) only
   the reset suffix, instead of hiding the whole usage segment
 
+### Fixed
+
+- With `scoped = true`, the 5h and weekly windows come from stdin when
+  Claude Code provides them, and the cache fills only the windows stdin
+  lacks. Previously a failing refresh froze them, and a cache without a
+  session entry hid the 5h window
+
 ## [0.2.0] - 2026-07-18
 
 ### Added

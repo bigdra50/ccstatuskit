@@ -92,6 +92,7 @@ Claude Code 自身が使うのと同じ非公式エンドポイントから取�
 切り離された `ccstatuskit --refresh-usage` プロセスが
 stale-while-revalidate 方式のディスクキャッシュを更新し、
 描画はディスクを読むだけである。
+5時間枠と7日枠は、stdin にあればそちらを使い、stdin に無い枠だけをキャッシュで補う。
 **scoped の取得元は非公式であり、予告なく壊れることがある。**
 
 `only` に指定できるのは、`"five_hour"`（別名 `"5h"`、`"session"`）、

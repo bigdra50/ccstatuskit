@@ -40,10 +40,14 @@ struct Window {
 
 pub fn render(context: &Context, config: &Config, probes: &dyn Probes) -> Option<Segment> {
     let cfg = &config.usage;
+    let live = stdin_windows(context);
     let windows = if cfg.scoped {
-        scoped_windows(cfg, context.version.as_deref()).unwrap_or_else(|| stdin_windows(context))
+        match scoped_windows(cfg, context.version.as_deref()) {
+            Some(cached) => prefer_live(cached, live),
+            None => live,
+        }
     } else {
-        stdin_windows(context)
+        live
     };
     let windows: Vec<Window> = windows
         .into_iter()
@@ -155,6 +159,26 @@ fn severity_from_percent(percent: f64) -> Severity {
     } else {
         Severity::Normal
     }
+}
+
+/// Replaces cached windows with the stdin window of the same label, and puts
+/// stdin windows the cache lacks in front (5h/wk lead, as in stdin-only
+/// output). stdin is rewritten on every render, while the cache only moves
+/// when a refresh succeeds; a failing refresh would otherwise freeze 5h/wk
+/// indefinitely.
+fn prefer_live(cached: Vec<Window>, live: Vec<Window>) -> Vec<Window> {
+    let (overrides, mut merged): (Vec<Window>, Vec<Window>) = live
+        .into_iter()
+        .partition(|l| cached.iter().any(|c| c.label == l.label));
+    let mut overrides: Vec<Option<Window>> = overrides.into_iter().map(Some).collect();
+    merged.extend(cached.into_iter().map(|window| {
+        overrides
+            .iter_mut()
+            .find(|l| l.as_ref().is_some_and(|l| l.label == window.label))
+            .and_then(Option::take)
+            .unwrap_or(window)
+    }));
+    merged
 }
 
 fn stdin_windows(context: &Context) -> Vec<Window> {

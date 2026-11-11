@@ -235,12 +235,74 @@ fn scoped_config(dir: &std::path::Path) -> UsageConfig {
 }
 
 #[test]
-fn scoped_renders_all_windows_from_cache() {
+fn scoped_takes_session_and_weekly_from_stdin() {
+    // stdin is rewritten on every render; the cache can be hours old when
+    // its refresh keeps failing, so it must not hide the live numbers.
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("usage.json"), CACHE_BODY).unwrap();
     let seg = render(&full_ctx(), scoped_config(dir.path())).unwrap();
+    assert_eq!(seg.text, "5h 24% \u{b7} wk 41% \u{b7} Fable 76%\u{26a0}");
+    assert_eq!(seg.style, rgb(ORANGE.0, ORANGE.1, ORANGE.2));
+}
+
+#[test]
+fn scoped_renders_all_windows_from_cache_without_stdin_limits() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("usage.json"), CACHE_BODY).unwrap();
+    let seg = render(&Context::default(), scoped_config(dir.path())).unwrap();
     assert_eq!(seg.text, "5h 12% \u{b7} wk 48% \u{b7} Fable 76%\u{26a0}");
     assert_eq!(seg.style, rgb(ORANGE.0, ORANGE.1, ORANGE.2));
+}
+
+#[test]
+fn scoped_fills_only_the_windows_missing_from_stdin() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("usage.json"), CACHE_BODY).unwrap();
+    let context = ctx(r#"{"rate_limits":{"five_hour":{"used_percentage":30}}}"#);
+    let seg = render(&context, scoped_config(dir.path())).unwrap();
+    assert_eq!(seg.text, "5h 30% \u{b7} wk 48% \u{b7} Fable 76%\u{26a0}");
+}
+
+#[test]
+fn scoped_keeps_stdin_windows_missing_from_cache() {
+    // The live cache can lack the session window entirely (five_hour: null
+    // from the endpoint); the stdin 5h must still show, ahead of the rest.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("usage.json"),
+        r#"{"limits":[{"kind":"weekly_scoped","group":"weekly","percent":10.0,
+            "severity":"normal","scope":{"model":{"display_name":"Fable"}}}]}"#,
+    )
+    .unwrap();
+    let seg = render(&full_ctx(), scoped_config(dir.path())).unwrap();
+    assert_eq!(seg.text, "5h 24% \u{b7} wk 41% \u{b7} Fable 10%");
+}
+
+#[test]
+fn scoped_stdin_windows_carry_their_own_reset_and_pace() {
+    // Cache: weekly only, no session. stdin: 5h +4h and wk +5d4h (pace 26).
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("usage.json"),
+        r#"{"limits":[
+          {"kind":"weekly_all","percent":48.2,"severity":"normal",
+           "resets_at":"2025-02-06T16:00:00.712283+00:00"},
+          {"kind":"weekly_scoped","group":"weekly","percent":20.0,"severity":"normal",
+           "scope":{"model":{"display_name":"Fable"}},
+           "resets_at":"2025-02-06T16:00:00.712679+00:00"}
+        ]}"#,
+    )
+    .unwrap();
+    let usage = UsageConfig {
+        show_reset: true,
+        show_pace: true,
+        ..scoped_config(dir.path())
+    };
+    let seg = render(&full_ctx(), usage).unwrap();
+    assert_eq!(
+        seg.text,
+        "5h 24% \u{2192}01:00 \u{b7} wk 41%\u{25b4}15 Fable 20%\u{25be}6 \u{2192}Fri 01:00"
+    );
 }
 
 #[test]
@@ -275,7 +337,7 @@ fn scoped_show_reset_shares_one_reset_time_across_windows_that_reset_together() 
         show_reset: true,
         ..scoped_config(dir.path())
     };
-    let seg = render(&full_ctx(), usage).unwrap();
+    let seg = render(&Context::default(), usage).unwrap();
     assert_eq!(
         seg.text,
         "5h 12% \u{2192}01:00 \u{b7} wk 48% Fable 76%\u{26a0} \u{2192}Fri 01:00"
@@ -292,7 +354,7 @@ fn scoped_show_reset_drops_malformed_resets_at() {
         show_reset: true,
         ..scoped_config(dir.path())
     };
-    let seg = render(&full_ctx(), usage).unwrap();
+    let seg = render(&Context::default(), usage).unwrap();
     assert_eq!(seg.text, "5h 12%");
 }
 
@@ -304,7 +366,7 @@ fn scoped_show_reset_skips_entries_without_resets_at() {
         show_reset: true,
         ..scoped_config(dir.path())
     };
-    let seg = render(&full_ctx(), usage).unwrap();
+    let seg = render(&Context::default(), usage).unwrap();
     assert_eq!(seg.text, "5h 12% \u{b7} wk 48% \u{b7} Fable 76%\u{26a0}");
 }
 
@@ -411,7 +473,7 @@ fn scoped_show_pace_and_reset_group_weekly_windows() {
         show_pace: true,
         ..scoped_config(dir.path())
     };
-    let seg = render(&full_ctx(), usage).unwrap();
+    let seg = render(&Context::default(), usage).unwrap();
     assert_eq!(
         seg.text,
         "5h 12% \u{2192}01:00 \u{b7} wk 48%\u{25b4}22 Fable 76%\u{25b4}50\u{26a0} \u{2192}Fri 01:00"
@@ -434,7 +496,7 @@ fn show_reset_keeps_windows_apart_when_reset_times_differ() {
         show_reset: true,
         ..scoped_config(dir.path())
     };
-    let seg = render(&full_ctx(), usage).unwrap();
+    let seg = render(&Context::default(), usage).unwrap();
     assert_eq!(
         seg.text,
         "wk 10% \u{2192}Fri 01:00 \u{b7} Fable 20% \u{2192}Fri 02:00"
@@ -467,5 +529,77 @@ proptest::proptest! {
             GRAY
         };
         proptest::prop_assert_eq!(seg.style, rgb(expected.0, expected.1, expected.2));
+    }
+}
+
+proptest::proptest! {
+    /// With a scoped cache, every window stdin reports wins with its stdin
+    /// value; windows only the cache has keep the cached value; stdin-only
+    /// windows lead, then the cache order; no label appears twice.
+    #[test]
+    fn scoped_merge_prefers_stdin_per_window(
+        s5 in proptest::option::of(0u32..80),
+        swk in proptest::option::of(0u32..80),
+        c5 in proptest::option::of(0u32..80),
+        cwk in proptest::option::of(0u32..80),
+        cf in proptest::option::of(0u32..80),
+    ) {
+        let mut stdin = Vec::new();
+        if let Some(p) = s5 {
+            stdin.push(format!(r#""five_hour":{{"used_percentage":{p}}}"#));
+        }
+        if let Some(p) = swk {
+            stdin.push(format!(r#""seven_day":{{"used_percentage":{p}}}"#));
+        }
+        let context = ctx(&format!(r#"{{"rate_limits":{{{}}}}}"#, stdin.join(",")));
+
+        let mut cache = Vec::new();
+        if let Some(p) = c5 {
+            cache.push(format!(r#"{{"kind":"session","percent":{p},"severity":"normal"}}"#));
+        }
+        if let Some(p) = cwk {
+            cache.push(format!(r#"{{"kind":"weekly_all","percent":{p},"severity":"normal"}}"#));
+        }
+        if let Some(p) = cf {
+            cache.push(format!(
+                r#"{{"kind":"weekly_scoped","group":"weekly","percent":{p},"severity":"normal","scope":{{"model":{{"display_name":"Fable"}}}}}}"#
+            ));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("usage.json"),
+            format!(r#"{{"limits":[{}]}}"#, cache.join(",")),
+        )
+        .unwrap();
+
+        let live = [("5h", s5), ("wk", swk)];
+        let cached = [("5h", c5), ("wk", cwk), ("Fable", cf)];
+        let mut expected: Vec<String> = Vec::new();
+        if cached.iter().any(|(_, p)| p.is_some()) {
+            for (label, p) in live {
+                if let (Some(p), None) = (p, cached.iter().find(|(l, _)| *l == label).and_then(|(_, c)| *c)) {
+                    expected.push(format!("{label} {p}%"));
+                }
+            }
+            for (label, c) in cached {
+                if let Some(c) = c {
+                    let p = live.iter().find(|(l, _)| *l == label).and_then(|(_, p)| *p).unwrap_or(c);
+                    expected.push(format!("{label} {p}%"));
+                }
+            }
+        } else {
+            for (label, p) in live {
+                if let Some(p) = p {
+                    expected.push(format!("{label} {p}%"));
+                }
+            }
+        }
+
+        let seg = render(&context, scoped_config(dir.path()));
+        if expected.is_empty() {
+            proptest::prop_assert!(seg.is_none());
+        } else {
+            proptest::prop_assert_eq!(seg.unwrap().text, expected.join(" \u{b7} "));
+        }
     }
 }

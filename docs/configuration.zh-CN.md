@@ -90,6 +90,7 @@ cache_ttl = 120          # scoped 缓存的新鲜度（秒）
 Claude Code 自身使用的同一非官方端点。
 独立的 `ccstatuskit --refresh-usage` 进程负责刷新
 stale-while-revalidate 磁盘缓存，渲染只读磁盘。
+5 小时与 7 天窗口在 stdin 提供时以 stdin 为准，缓存只补充 stdin 缺少的窗口。
 **该数据源属于非官方接口，可能随时失效。**
 
 `only` 可填：`"five_hour"`（别名 `"5h"`、`"session"`）、

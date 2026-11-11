@@ -92,8 +92,10 @@ touches the network.
 With `scoped = true`, per-model weekly quotas (e.g. Fable) come from the
 same unofficial endpoint Claude Code itself uses. A detached
 `ccstatuskit --refresh-usage` process refreshes a stale-while-revalidate
-disk cache; renders only ever read the disk. **The scoped source is
-unofficial and may break without notice.**
+disk cache; renders only ever read the disk. The 5h and weekly windows
+still come from stdin when it has them; the cache fills only the windows
+stdin lacks. **The scoped source is unofficial and may break without
+notice.**
 
 `only` entries: `"five_hour"` (aliases `"5h"`, `"session"`),
 `"seven_day"` (aliases `"wk"`, `"weekly"`), or a case-insensitive
