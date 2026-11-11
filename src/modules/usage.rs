@@ -11,6 +11,7 @@ use crate::context::Context;
 use crate::probes::Probes;
 use crate::segment::Segment;
 use crate::theme;
+use chrono::{DateTime, Duration as ChronoDuration, TimeZone, Utc};
 use std::process::Stdio;
 use std::time::{Duration, SystemTime};
 
@@ -21,13 +22,23 @@ enum Severity {
     Critical,
 }
 
+/// Which quota window a reading belongs to. Only weekly windows have a
+/// pace: the request is about burning the 7-day quota evenly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Period {
+    FiveHour,
+    Weekly,
+}
+
 struct Window {
+    period: Period,
     label: String,
     percent: u32,
     severity: Severity,
+    resets_at: Option<DateTime<Utc>>,
 }
 
-pub fn render(context: &Context, config: &Config, _probes: &dyn Probes) -> Option<Segment> {
+pub fn render(context: &Context, config: &Config, probes: &dyn Probes) -> Option<Segment> {
     let cfg = &config.usage;
     let windows = if cfg.scoped {
         scoped_windows(cfg, context.version.as_deref()).unwrap_or_else(|| stdin_windows(context))
@@ -42,12 +53,42 @@ pub fn render(context: &Context, config: &Config, _probes: &dyn Probes) -> Optio
         return None;
     }
 
-    let text = windows
-        .iter()
-        .map(window_text)
+    let now = probes.now_utc();
+    let mut groups: Vec<(Vec<String>, Option<String>)> = Vec::new();
+    let mut color = Severity::Normal;
+    for w in &windows {
+        let pace = match (cfg.show_pace, w.period, w.resets_at) {
+            (true, Period::Weekly, Some(at)) => weekly_pace(at, now),
+            _ => None,
+        };
+        let reset = match (cfg.show_reset, w.resets_at) {
+            (true, Some(at)) => reset_text(at, probes),
+            _ => None,
+        };
+        let over_pace = pace.is_some_and(|p| w.percent > p);
+        color = color.max(if over_pace {
+            w.severity.max(Severity::Warning)
+        } else {
+            w.severity
+        });
+        let text = window_text(w, pace);
+        match groups.last_mut() {
+            Some((members, last)) if reset.is_some() && *last == reset => members.push(text),
+            _ => groups.push((vec![text], reset)),
+        }
+    }
+    let text = groups
+        .into_iter()
+        .map(|(members, reset)| {
+            let mut text = members.join(" ");
+            if let Some(reset) = reset {
+                text.push_str(&format!(" \u{2192}{reset}"));
+            }
+            text
+        })
         .collect::<Vec<_>>()
         .join(" \u{b7} ");
-    let style = match windows.iter().map(|w| w.severity).max().unwrap() {
+    let style = match color {
         Severity::Critical => theme::RED,
         Severity::Warning => theme::ORANGE,
         Severity::Normal => theme::GRAY,
@@ -55,13 +96,55 @@ pub fn render(context: &Context, config: &Config, _probes: &dyn Probes) -> Optio
     Some(Segment::styled(text, style))
 }
 
-fn window_text(window: &Window) -> String {
+/// `wk 50%▾13⚠`: label, percent, the signed distance to `pace` when known,
+/// then the threshold mark.
+fn window_text(window: &Window, pace: Option<u32>) -> String {
     let mark = match window.severity {
         Severity::Normal => "",
         Severity::Warning => "\u{26a0}",  // ⚠
         Severity::Critical => "\u{26d4}", // ⛔
     };
-    format!("{} {}%{}", window.label, window.percent, mark)
+    let delta = match pace {
+        Some(p) if window.percent <= p => format!("\u{25be}{}", p - window.percent), // ▾
+        Some(p) => format!("\u{25b4}{}", window.percent - p),                        // ▴
+        None => String::new(),
+    };
+    format!("{} {}%{}{}", window.label, window.percent, delta, mark)
+}
+
+/// Share of the 7-day window already elapsed, in whole percent rounded half
+/// up: the usage at which an even burn would land right now. `None` unless
+/// 0 < resets_at − now ≤ 7d, the only span in which the window's start
+/// (resets_at − 7d) is not in the future or already rolled over.
+fn weekly_pace(resets: DateTime<Utc>, now: DateTime<Utc>) -> Option<u32> {
+    let week = ChronoDuration::days(7).num_seconds();
+    let remaining = resets.signed_duration_since(now).num_seconds();
+    if remaining <= 0 || remaining > week {
+        return None;
+    }
+    let elapsed = week - remaining;
+    Some(((elapsed * 200 + week) / (2 * week)) as u32)
+}
+
+/// Local reset time, formatted for its horizon: `16:00` within 24 hours,
+/// `Fri 16:00` under 6 days, `Feb 7 16:00` beyond that (a same-weekday reset
+/// ~7 days out would read as already past). `None` when the instant is
+/// already past or more than 8 days out: stale caches and unit drift
+/// (e.g. epoch milliseconds) land there, and the longest real window is
+/// 7 days, so rendering those would present garbage as a plausible time.
+fn reset_text(resets: DateTime<Utc>, probes: &dyn Probes) -> Option<String> {
+    let delta = resets.signed_duration_since(probes.now_utc());
+    if delta < ChronoDuration::zero() || delta > ChronoDuration::days(8) {
+        return None;
+    }
+    let format = if delta < ChronoDuration::hours(24) {
+        "%H:%M"
+    } else if delta < ChronoDuration::days(6) {
+        "%a %H:%M"
+    } else {
+        "%b %-d %H:%M"
+    };
+    Some(probes.to_local(resets).format(format).to_string())
 }
 
 fn severity_from_percent(percent: f64) -> Severity {
@@ -79,17 +162,23 @@ fn stdin_windows(context: &Context) -> Vec<Window> {
         return Vec::new();
     };
     let mut windows = Vec::new();
-    let mut push = |label: &str, window: &Option<crate::context::RateWindow>| {
-        if let Some(percent) = window.as_ref().and_then(|w| w.used_percentage) {
-            windows.push(Window {
-                label: label.to_string(),
-                percent: percent.round() as u32,
-                severity: severity_from_percent(percent),
-            });
+    let mut push = |period: Period, label: &str, window: &Option<crate::context::RateWindow>| {
+        if let Some(w) = window.as_ref() {
+            if let Some(percent) = w.used_percentage {
+                windows.push(Window {
+                    period,
+                    label: label.to_string(),
+                    percent: percent.round() as u32,
+                    severity: severity_from_percent(percent),
+                    resets_at: w
+                        .resets_at
+                        .and_then(|epoch| Utc.timestamp_opt(epoch, 0).single()),
+                });
+            }
         }
     };
-    push("5h", &limits.five_hour);
-    push("wk", &limits.seven_day);
+    push(Period::FiveHour, "5h", &limits.five_hour);
+    push(Period::Weekly, "wk", &limits.seven_day);
     windows
 }
 
@@ -141,9 +230,19 @@ fn scoped_windows(cfg: &UsageConfig, cc_version: Option<&str>) -> Option<Vec<Win
             }
         };
         windows.push(Window {
+            period: if kind == "session" {
+                Period::FiveHour
+            } else {
+                Period::Weekly
+            },
             label,
             percent: percent.round() as u32,
             severity,
+            resets_at: limit
+                .get("resets_at")
+                .and_then(|r| r.as_str())
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.to_utc()),
         });
     }
     if windows.is_empty() {

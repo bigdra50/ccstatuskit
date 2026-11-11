@@ -65,3 +65,39 @@ fn raw_input_is_preserved_verbatim_for_passthrough() {
     let ctx = Context::from_stdin_json(raw.clone());
     assert_eq!(ctx.raw, raw);
 }
+
+#[test]
+fn rate_window_resets_at_accepts_float_and_rfc3339_epochs() {
+    let ctx = Context::from_stdin_json(
+        r#"{"rate_limits":{
+            "five_hour":{"used_percentage":23.5,"resets_at":1738425600.9},
+            "seven_day":{"used_percentage":41.2,"resets_at":"2025-02-06T16:00:00+00:00"}}}"#
+            .to_string(),
+    );
+    let rl = ctx.rate_limits.unwrap();
+    assert_eq!(rl.five_hour.unwrap().resets_at, Some(1738425600));
+    assert_eq!(rl.seven_day.unwrap().resets_at, Some(1738857600));
+}
+
+#[test]
+fn unparseable_resets_at_costs_only_the_reset_field() {
+    let ctx = Context::from_stdin_json(
+        r#"{"rate_limits":{"five_hour":{"used_percentage":23.5,"resets_at":"soon"}}}"#.to_string(),
+    );
+    let fh = ctx.rate_limits.unwrap().five_hour.unwrap();
+    assert_eq!(fh.used_percentage, Some(23.5));
+    assert_eq!(fh.resets_at, None);
+}
+
+#[test]
+fn a_drifted_window_shape_costs_only_that_window() {
+    let ctx = Context::from_stdin_json(
+        r#"{"rate_limits":{
+            "five_hour":"broken",
+            "seven_day":{"used_percentage":41.2,"resets_at":1738857600}}}"#
+            .to_string(),
+    );
+    let rl = ctx.rate_limits.unwrap();
+    assert!(rl.five_hour.is_none());
+    assert_eq!(rl.seven_day.unwrap().used_percentage, Some(41.2));
+}

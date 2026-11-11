@@ -78,6 +78,8 @@ style = "bold fg:hot"
 [usage]
 scoped = true            # 同时获取按模型配额（非官方 API，需显式开启）
 only = ["fable"]         # 筛选要显示的窗口
+show_reset = true        # 追加显示每个窗口的重置时间
+show_pace = true         # 将周配额与 7 天均匀消耗的进度比较
 cache_ttl = 120          # scoped 缓存的新鲜度（秒）
 ```
 
@@ -93,6 +95,21 @@ stale-while-revalidate 磁盘缓存，渲染只读磁盘。
 `only` 可填：`"five_hour"`（别名 `"5h"`、`"session"`）、
 `"seven_day"`（别名 `"wk"`、`"weekly"`），或如 `"fable"` 的
 模型名子串（不区分大小写）。空列表显示全部。
+
+`show_reset = true` 会在每个窗口末尾以本地时间追加重置时间：
+24 小时内为 `→16:00`，6 天内为 `→Fri 16:00`，更远则为 `→Feb 7 16:00`。
+已经过去或远得不合理的重置时间（过期或漂移的数据）不会显示。
+两种数据源均适用；未提供重置时间的窗口显示不变。
+相邻窗口的重置时间显示相同时，只在末尾追加一次（`wk 48% Fable 76% →Fri 01:00`）。
+
+`show_pace = true` 会将每个周窗口与"到重置时恰好用完 100%"的进度比较：
+
+| 输出 | 含义 |
+| --- | --- |
+| `wk 50%▾13` | 进度为 63%，还有 13 个百分点余量 |
+| `wk 70%▴7` | 进度为 63%，超出 7 个百分点，段变为橙色 |
+
+进度 = round(100 × (7d − (resets_at − now)) / 7d)。仅当重置在 7 天内时显示。5h 窗口不显示进度。
 
 高级选项：`auto_refresh = false` 关闭后台刷新，
 `cache_dir` 覆盖缓存位置（默认 `$XDG_CACHE_HOME/ccstatuskit`）。

@@ -80,6 +80,8 @@ style = "bold fg:hot"
 [usage]
 scoped = true            # also fetch per-model quotas (unofficial API, opt-in)
 only = ["fable"]         # filter which windows to show
+show_reset = true        # append each window's reset time
+show_pace = true         # weekly usage against an even 7-day burn
 cache_ttl = 120          # scoped cache freshness in seconds
 ```
 
@@ -96,6 +98,25 @@ unofficial and may break without notice.**
 `only` entries: `"five_hour"` (aliases `"5h"`, `"session"`),
 `"seven_day"` (aliases `"wk"`, `"weekly"`), or a case-insensitive
 model-name substring such as `"fable"`. An empty list shows everything.
+
+`show_reset = true` appends when each window resets, in local time:
+`→16:00` when the reset lands within the next 24 hours, `→Fri 16:00`
+up to 6 days out, `→Feb 7 16:00` beyond that. Reset times already in
+the past or implausibly far ahead (stale or drifted data) are dropped.
+It works with both sources; windows that report no reset time render
+unchanged. Adjacent windows with the same displayed reset time share one
+suffix: `wk 48% Fable 76% →Fri 01:00`.
+
+`show_pace = true` compares each weekly window with the pace that would
+use exactly 100% by the reset:
+
+| Output | Meaning |
+| --- | --- |
+| `wk 50%▾13` | pace is 63%; 13 points of headroom |
+| `wk 70%▴7` | pace is 63%; 7 points over, segment turns orange |
+
+pace = round(100 × (7d − (resets_at − now)) / 7d). It is shown only when
+the reset is within the next 7 days. The 5h window has no pace.
 
 Advanced: `auto_refresh = false` disables the background refresh spawn,
 and `cache_dir` overrides the cache location (defaults to

@@ -46,6 +46,13 @@ pub struct UsageConfig {
     /// Window filter: "five_hour"/"5h", "seven_day"/"wk", or a model-name
     /// substring like "fable". Empty shows everything available.
     pub only: Vec<String>,
+    /// Append each window's reset time in local time: `→16:00` within the
+    /// next 24 hours, `→Fri 16:00` up to 6 days, `→Feb 7 16:00` beyond.
+    pub show_reset: bool,
+    /// Append how far each weekly window is from an even burn over 7 days:
+    /// `▾13` for 13 points of headroom, `▴5` for 5 points over pace. Over
+    /// pace turns the segment orange.
+    pub show_pace: bool,
     /// Cache freshness for scoped data, in seconds.
     pub cache_ttl: Option<u64>,
     /// Spawn a background refresh when the scoped cache is stale.
@@ -61,6 +68,8 @@ impl Default for UsageConfig {
             style: None,
             scoped: false,
             only: Vec::new(),
+            show_reset: false,
+            show_pace: false,
             cache_ttl: None,
             auto_refresh: true,
             cache_dir: None,

@@ -11,6 +11,17 @@ impl Probes for RealProbes {
         (now.hour() as u8, now.minute() as u8)
     }
 
+    fn now_utc(&self) -> chrono::DateTime<chrono::Utc> {
+        chrono::Utc::now()
+    }
+
+    fn to_local(
+        &self,
+        utc: chrono::DateTime<chrono::Utc>,
+    ) -> chrono::DateTime<chrono::FixedOffset> {
+        utc.with_timezone(&chrono::Local).fixed_offset()
+    }
+
     fn memory(&self) -> Option<MemInfo> {
         memory_impl(self)
     }

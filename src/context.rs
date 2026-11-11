@@ -150,7 +150,9 @@ pub struct Thinking {
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(default)]
 pub struct RateLimits {
+    #[serde(deserialize_with = "lenient")]
     pub five_hour: Option<RateWindow>,
+    #[serde(deserialize_with = "lenient")]
     pub seven_day: Option<RateWindow>,
 }
 
@@ -158,7 +160,25 @@ pub struct RateLimits {
 #[serde(default)]
 pub struct RateWindow {
     pub used_percentage: Option<f64>,
+    #[serde(deserialize_with = "lenient_epoch")]
     pub resets_at: Option<i64>,
+}
+
+/// Epoch seconds from an integer, float, or RFC 3339 string; `None` on any
+/// other shape. The reset time only decorates the usage segment, so drift
+/// here must cost the decoration, not the window.
+fn lenient_epoch<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value {
+        serde_json::Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
+        serde_json::Value::String(s) => chrono::DateTime::parse_from_rfc3339(&s)
+            .ok()
+            .map(|dt| dt.timestamp()),
+        _ => None,
+    })
 }
 
 #[derive(Debug, Default, Clone, Deserialize)]

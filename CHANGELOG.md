@@ -4,6 +4,24 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `[usage] show_reset = true` appends each quota window's reset time in
+  local time: `→16:00` when the reset lands within the next 24 hours,
+  `→Fri 16:00` up to 6 days out, `→Feb 7 16:00` beyond that. Stale or
+  implausible reset times are dropped. Works with both the official
+  stdin `rate_limits` data and the scoped cache. Adjacent windows that
+  reset at the same displayed time share one suffix:
+  `wk 48% Fable 76% →Fri 01:00`
+- `[usage] show_pace = true` appends how far each weekly window is from an
+  even burn over 7 days: `wk 50%▾13` (13 points of headroom) or `wk 70%▴7`
+  (7 points over pace). Over pace turns the segment orange
+- Schema-drift hardening for `rate_limits`: a malformed window costs only
+  that window, and a drifted `resets_at` (float or RFC 3339 string) only
+  the reset suffix, instead of hiding the whole usage segment
+
 ## [0.2.0] - 2026-07-18
 
 ### Added
@@ -46,5 +64,6 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   non-inheritable std handles so children can never hold the statusline pipe
 - Release binaries for Linux (gnu/musl), macOS (x64/arm64), and Windows (msvc)
 
+[Unreleased]: https://github.com/bigdra50/ccstatuskit/compare/v0.2.0...HEAD
 [0.2.0]: https://github.com/bigdra50/ccstatuskit/releases/tag/v0.2.0
 [0.1.0]: https://github.com/bigdra50/ccstatuskit/releases/tag/v0.1.0
