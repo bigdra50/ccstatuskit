@@ -28,6 +28,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   Claude Code provides them, and the cache fills only the windows stdin
   lacks. Previously a failing refresh froze them, and a cache without a
   session entry hid the 5h window
+- A failing scoped-usage refresh is retried once per `cache_ttl` instead of
+  on every render. A failed fetch never updates the cache, so every render
+  used to spawn another refresh process while the endpoint was down
 
 ## [0.2.0] - 2026-07-18
 

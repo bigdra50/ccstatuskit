@@ -1,7 +1,9 @@
 //! The stale-while-revalidate cache behind the network-backed quota
 //! modules. Renders only read the disk ([`Source::read`]). A stale cache
 //! spawns `ccstatuskit <flag>`, a detached process that refreshes it
-//! ([`Source::refresh`]), so renders never wait on the network.
+//! ([`Source::refresh`]), so renders never wait on the network. A failed
+//! refresh leaves the cache stale, so spawns are also gated on the last
+//! attempt: at most one per TTL while the endpoint keeps failing.
 //!
 //! Every source talks to an unofficial endpoint that may break without
 //! notice. A mkdir-based lock (stale after 60s) prevents refresh stampedes
@@ -17,6 +19,8 @@ pub struct Source {
     pub cache_file: &'static str,
     /// mkdir-based lock held by a running refresh.
     pub lock_dir: &'static str,
+    /// Touched by a render right before it spawns a refresh.
+    pub attempt_marker: &'static str,
     /// argv[1] that runs this source's refresh.
     pub flag: &'static str,
 }
@@ -25,12 +29,14 @@ pub struct Source {
 pub const CLAUDE_USAGE: Source = Source {
     cache_file: "usage.json",
     lock_dir: "refresh.lock.d",
+    attempt_marker: "usage.attempt",
     flag: "--refresh-usage",
 };
 
 impl Source {
     /// Serves the cache as it is on disk, after spawning a background
-    /// refresh when it is older than `ttl`. `envs` go to the refresh.
+    /// refresh when [`should_spawn`] says one is due. `envs` go to the
+    /// refresh.
     pub fn read(
         &self,
         dir: &Path,
@@ -39,8 +45,10 @@ impl Source {
         envs: &[(&str, &str)],
     ) -> Option<String> {
         let path = dir.join(self.cache_file);
-        let fresh = age(&path).is_some_and(|age| age < ttl);
-        if !fresh && auto_refresh {
+        let marker = dir.join(self.attempt_marker);
+        // No marker, no spawn: a directory the render cannot write to is
+        // one the refresh cannot write its cache to either.
+        if auto_refresh && should_spawn(age(&path), age(&marker), ttl) && touch(dir, &marker) {
             self.spawn(envs);
         }
         std::fs::read_to_string(path).ok()
@@ -81,6 +89,20 @@ impl Source {
         }
         let _ = std::fs::remove_dir(&lock);
     }
+}
+
+/// A render spawns a refresh only when the last success (the cache) and
+/// the last attempt (the marker) are both older than `ttl`, or missing.
+fn should_spawn(cache_age: Option<Duration>, attempt_age: Option<Duration>, ttl: Duration) -> bool {
+    let recent = |age: Option<Duration>| age.is_some_and(|age| age < ttl);
+    !recent(cache_age) && !recent(attempt_age)
+}
+
+fn touch(dir: &Path, marker: &Path) -> bool {
+    let _ = std::fs::create_dir_all(dir);
+    std::fs::File::create(marker)
+        .and_then(|file| file.set_modified(SystemTime::now()))
+        .is_ok()
 }
 
 /// Time since `path` was last modified; `None` when it is missing or its
@@ -139,8 +161,36 @@ fn fetch_usage() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::CLAUDE_USAGE;
+    use super::{CLAUDE_USAGE, should_spawn};
     use std::path::Path;
+    use std::time::Duration;
+
+    const TTL: Duration = Duration::from_secs(120);
+    const RECENT: Option<Duration> = Some(Duration::from_secs(30));
+    const OLD: Option<Duration> = Some(Duration::from_secs(600));
+
+    #[test]
+    fn a_fresh_cache_never_spawns() {
+        for attempt in [None, RECENT, OLD] {
+            assert!(!should_spawn(RECENT, attempt, TTL), "attempt {attempt:?}");
+        }
+    }
+
+    #[test]
+    fn a_stale_or_missing_cache_spawns_when_no_attempt_is_on_record() {
+        for cache in [None, OLD] {
+            assert!(should_spawn(cache, None, TTL), "cache {cache:?}");
+        }
+    }
+
+    #[test]
+    fn a_failed_refresh_is_retried_once_per_ttl_not_on_every_render() {
+        // A failed fetch leaves the cache stale; only the attempt moved.
+        for cache in [None, OLD] {
+            assert!(!should_spawn(cache, RECENT, TTL), "cache {cache:?}");
+            assert!(should_spawn(cache, OLD, TTL), "cache {cache:?}");
+        }
+    }
 
     fn cache(dir: &Path) -> Option<String> {
         std::fs::read_to_string(dir.join(CLAUDE_USAGE.cache_file)).ok()
