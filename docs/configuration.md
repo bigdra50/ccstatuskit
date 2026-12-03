@@ -44,6 +44,7 @@ $ctx $usage
 | `time` | Clock plus session duration | Duration from `cost.total_duration_ms` |
 | `project` | Project type icon + version | Unity, Node/React/Vue/Next, Rust, Go, Python, .NET, Ruby, Java, Kotlin, PHP, Swift |
 | `usage` | Claude quota windows | See below |
+| `cursor` | Cursor plan usage per pool | See below |
 
 Every builtin accepts two common options:
 
@@ -92,7 +93,8 @@ touches the network.
 With `scoped = true`, per-model weekly quotas (e.g. Fable) come from the
 same unofficial endpoint Claude Code itself uses. A detached
 `ccstatuskit --refresh-usage` process refreshes a stale-while-revalidate
-disk cache; renders only ever read the disk. The 5h and weekly windows
+disk cache; renders only ever read the disk. A failed refresh is retried
+once per `cache_ttl`. The 5h and weekly windows
 still come from stdin when it has them; the cache fills only the windows
 stdin lacks. **The scoped source is unofficial and may break without
 notice.**
@@ -123,6 +125,72 @@ the reset is within the next 7 days. The 5h window has no pace.
 Advanced: `auto_refresh = false` disables the background refresh spawn,
 and `cache_dir` overrides the cache location (defaults to
 `$XDG_CACHE_HOME/ccstatuskit`).
+
+## Cursor quotas
+
+```toml
+format = "$model $directory $git\n$ctx $usage $cursor"
+
+[cursor]
+only = ["api", "incl"]   # filter which pools to show
+show_reset = true        # append the end of the billing cycle
+cache_ttl = 300          # cache freshness in seconds
+```
+
+`$cursor` shows how much of each Cursor plan pool the current billing
+cycle has used, for example `cursor api 42% auto 3% incl 18%`. Named
+models that you run through Cursor's `agent` CLI, such as Gemini or GPT,
+draw on the API pool, so it comes first. The module is opt-in. It renders
+only when `format` contains `$cursor`.
+
+| Label | Pool |
+| --- | --- |
+| `api` | The API pool. Named models draw on it. |
+| `auto` | The Auto pool. |
+| `incl` | All included usage of the plan. |
+
+Each pool uses the thresholds of the usage module: ⚠ and orange from 80%,
+⛔ and red from 95%. The segment color follows the highest pool that is
+shown.
+
+`only` entries: `"api"`, `"auto"`, or `"incl"` (aliases `"included"` and
+`"total"`), case-insensitive. An empty list shows every pool. A list that
+names no pool hides the module.
+
+`show_reset = true` appends the end of the billing cycle in local time,
+for example `→Feb 15 21:00`. The format is the same as for
+`[usage] show_reset`.
+
+A detached `ccstatuskit --refresh-cursor` process fetches the numbers
+from the dashboard endpoint that the `/usage` command of the Cursor agent
+CLI uses. It writes them to `cursor.json` in the cache directory.
+Renders only read the disk. A failed refresh is retried once per
+`cache_ttl` (default 300). **The endpoint is unofficial and may break
+without notice.**
+
+The refresh uses the token that the Cursor agent CLI stores when you sign
+in:
+
+1. On macOS, the `cursor-access-token` keychain item.
+2. On every OS, `accessToken` in the `auth.json` of the agent CLI:
+   `~/.cursor/auth.json` on macOS, `%APPDATA%\Cursor\auth.json` on
+   Windows, and `$XDG_CONFIG_HOME/cursor/auth.json` (default
+   `~/.config/cursor/auth.json`) on other systems.
+
+On Linux and Windows, ccstatuskit does not read a token that the agent
+CLI keeps in the OS secret store, so the module stays hidden. The token
+never appears in output, logs, or the cache.
+
+No live source can correct the cache, so the module hides instead of
+showing old numbers:
+
+- when the cache is older than 12 × `cache_ttl` (one hour at the
+  default), which happens when every refresh fails
+- when the billing cycle in the cache has ended
+- when the payload has no plan usage, as on spend-based enterprise plans
+
+`disabled`, `style`, `auto_refresh`, and `cache_dir` work as in
+`[usage]`.
 
 ## Custom modules
 
@@ -164,7 +232,8 @@ ccstatuskit doctor
 
 It reports the resolved config path, TOML and format-template errors,
 invalid styles and palette entries, unknown module names, custom
-references without tables, and the scoped-usage credential/cache state.
+references without tables, the scoped-usage credential and cache state,
+and the Cursor credential and cache state when `format` uses `$cursor`.
 Errors exit 1; warnings (things that merely hide) exit 0.
 
 ## Behavior on errors

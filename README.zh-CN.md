@@ -74,6 +74,7 @@ cargo install ccstatuskit          # 或从 GitHub Releases 获取二进制文�
 | `time` | 当前时间与会话时长 | 系统时钟 |
 | `project` | 项目类型图标与版本（Unity、Node、Rust、Go 等） | 标记文件 |
 | `usage` | Claude 配额（5 小时、每周、按模型） | stdin（+ 可选 API） |
+| `cursor` | Cursor 订阅各配额池的使用率（API、Auto、included） | 非官方 Cursor API（需显式开启） |
 
 所有模块都支持 `disabled = true` 与 `style = "bold fg:#A6E22E"`（starship 风格的样式字符串）。
 命名颜色可在 `[palette]` 中定义。
@@ -92,6 +93,20 @@ scoped = true
 渲染永远不会等待网络，OAuth token 也不会出现在任何输出或日志中。
 **该数据源属于非官方接口，可能随时失效。**
 `only = [...]` 可筛选要显示的窗口：`"five_hour"`、`"seven_day"`，或如 `"fable"` 的模型名子串。
+
+## Cursor 配额
+
+通过 Cursor 的 `agent` CLI 运行的指定模型（如 Gemini、GPT）会消耗 Cursor 订阅的 API 配额池。
+在 `format` 中加入 `$cursor`，即可显示当前计费周期内各配额池的使用比例：
+
+```text
+cursor api 42% auto 3% incl 18%
+```
+
+模块读取 Cursor agent CLI 登录时保存的 token。
+数值由后台刷新写入磁盘缓存，机制与 scoped usage 的缓存相同。
+**该数据源是 Cursor 的非官方接口，可能随时失效。**
+配置项见 [docs/configuration.zh-CN.md](docs/configuration.zh-CN.md) 中的"Cursor 配额"一节。
 
 ## 环境要求
 

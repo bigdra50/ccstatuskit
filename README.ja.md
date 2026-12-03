@@ -74,6 +74,7 @@ cargo install ccstatuskit          # または GitHub Releases のバイナリ�
 | `time` | 現在時刻とセッション経過時間 | システム時計 |
 | `project` | プロジェクト種別アイコンとバージョン（Unity、Node、Rust、Go など） | マーカーファイル |
 | `usage` | Claude 利用枠（5h、週次、モデル別） | stdin（+ 任意で API） |
+| `cursor` | Cursor プランの枠ごとの使用率（API、Auto、included） | 非公式 Cursor API（opt-in） |
 
 どのモジュールも `disabled = true` と `style = "bold fg:#A6E22E"`（starship 互換の style 文字列）を受け付ける。
 名前付きの色は `[palette]` で定義できる。
@@ -92,6 +93,20 @@ scoped = true
 描画がネットワークを待つことはなく、OAuth トークンが出力やログに現れることもない。
 **この取得元は非公式であり、予告なく壊れることがある。**
 `only = [...]` で表示する枠を絞れる。指定できるのは `"five_hour"`、`"seven_day"`、または `"fable"` のようなモデル名の部分一致である。
+
+## Cursor の利用枠
+
+Cursor の `agent` CLI でモデル（Gemini、GPT など）を指定して使うと、Cursor プランの API 枠を消費する。
+`format` に `$cursor` を加えると、現在の請求サイクルで各枠をどれだけ使ったかを表示する。
+
+```text
+cursor api 42% auto 3% incl 18%
+```
+
+トークンは Cursor agent CLI がサインイン時に保存したものを読む。
+数値はバックグラウンドで更新し、scoped usage と同じ仕組みのディスクキャッシュに保存する。
+**取得元は Cursor の非公式エンドポイントであり、予告なく壊れることがある。**
+設定項目は [docs/configuration.ja.md](docs/configuration.ja.md) の「Cursor の利用枠」を参照。
 
 ## 動作要件
 

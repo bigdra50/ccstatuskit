@@ -67,6 +67,7 @@ See [docs/configuration.md](docs/configuration.md) for the full configuration re
 | `time` | Clock + session duration | system clock |
 | `project` | Project type icon + version (Unity, Node, Rust, Go, …) | marker files |
 | `usage` | Claude quota windows (5h / weekly / per-model) | stdin (+ optional API) |
+| `cursor` | Cursor plan usage per pool (API, Auto, included) | unofficial Cursor API (opt-in) |
 
 Every module accepts `disabled = true` and `style = "bold fg:#A6E22E"` (starship-style strings; `[palette]` defines named colors).
 
@@ -80,6 +81,16 @@ scoped = true
 ```
 
 it also shows per-model weekly quotas (e.g. Fable) from the same unofficial endpoint Claude Code itself uses, refreshed in the background with a stale-while-revalidate disk cache — renders never wait on the network, and your OAuth token never appears in output or logs. **The scoped source is unofficial and may break without notice.** `only = [...]` filters windows: `"five_hour"`, `"seven_day"`, or a model-name substring like `"fable"`.
+
+## Cursor quotas
+
+Named models that you run through Cursor's `agent` CLI, such as Gemini or GPT, draw on the API pool of your Cursor plan. Add `$cursor` to `format` to show how much of each pool the current billing cycle has used:
+
+```text
+cursor api 42% auto 3% incl 18%
+```
+
+The module reads the token that the Cursor agent CLI stores when you sign in. A background refresh keeps the numbers in a disk cache that works like the scoped-usage cache. **The source is an unofficial Cursor endpoint and may break without notice.** See [Cursor quotas](docs/configuration.md#cursor-quotas) in the configuration reference for the options.
 
 ## Requirements
 

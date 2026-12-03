@@ -43,6 +43,7 @@ $ctx $usage
 | `time` | 現在時刻とセッション経過時間 | 経過時間は `cost.total_duration_ms` から |
 | `project` | プロジェクト種別アイコンとバージョン | Unity、Node/React/Vue/Next、Rust、Go、Python、.NET、Ruby、Java、Kotlin、PHP、Swift |
 | `usage` | Claude 利用枠 | 後述 |
+| `cursor` | Cursor プランの枠ごとの使用率 | 後述 |
 
 どの builtin も共通オプションを2つ受け付ける。
 
@@ -92,6 +93,7 @@ Claude Code 自身が使うのと同じ非公式エンドポイントから取�
 切り離された `ccstatuskit --refresh-usage` プロセスが
 stale-while-revalidate 方式のディスクキャッシュを更新し、
 描画はディスクを読むだけである。
+失敗した更新は `cache_ttl` ごとに 1 回だけ再試行する。
 5時間枠と7日枠は、stdin にあればそちらを使い、stdin に無い枠だけをキャッシュで補う。
 **scoped の取得元は非公式であり、予告なく壊れることがある。**
 
@@ -119,6 +121,60 @@ stale-while-revalidate 方式のディスクキャッシュを更新し、
 高度な設定: `auto_refresh = false` でバックグラウンド更新の起動を止め、
 `cache_dir` でキャッシュの場所を変えられる
 （既定は `$XDG_CACHE_HOME/ccstatuskit`）。
+
+## Cursor の利用枠
+
+```toml
+format = "$model $directory $git\n$ctx $usage $cursor"
+
+[cursor]
+only = ["api", "incl"]   # 表示する枠を絞る
+show_reset = true        # 請求サイクルの終了時刻を末尾に追加
+cache_ttl = 300          # キャッシュの鮮度（秒）
+```
+
+`$cursor` は現在の請求サイクルで Cursor プランの各枠をどれだけ使ったかを表示する（例: `cursor api 42% auto 3% incl 18%`）。
+Cursor の `agent` CLI でモデル（Gemini、GPT など）を指定して使うと API 枠を消費するので、表示では API 枠を先頭に置く。
+このモジュールは opt-in で、`format` に `$cursor` があるときだけ描画する。
+
+| ラベル | 枠 |
+| --- | --- |
+| `api` | API 枠。モデルを指定して使うとここを消費する |
+| `auto` | Auto 枠 |
+| `incl` | プランに含まれる利用分の全体 |
+
+各枠には usage モジュールと同じ閾値を使う。80% 以上で ⚠ と橙、95% 以上で ⛔ と赤になる。
+セグメントの色は表示している枠のうち使用率が最も高い枠に従う。
+
+`only` に指定できるのは `"api"`、`"auto"`、`"incl"`（別名 `"included"`、`"total"`）で、大文字小文字を区別しない。
+空リストならすべての枠を表示する。どの枠にも当たらないリストではモジュールが非表示になる。
+
+`show_reset = true` にすると、請求サイクルの終了時刻をローカル時刻で末尾に追加する（例: `→Feb 15 21:00`）。
+形式は `[usage] show_reset` と同じ。
+
+切り離された `ccstatuskit --refresh-cursor` プロセスが、Cursor agent CLI の `/usage` コマンドと同じダッシュボード用エンドポイントから数値を取得し、
+キャッシュディレクトリの `cursor.json` に書き込む。
+描画はディスクを読むだけである。
+失敗した更新は `cache_ttl`（既定 300）ごとに 1 回だけ再試行する。
+**このエンドポイントは非公式であり、予告なく壊れることがある。**
+
+更新には Cursor agent CLI がサインイン時に保存したトークンを使う。
+
+1. macOS ではキーチェーン項目 `cursor-access-token`。
+2. どの OS でも agent CLI の `auth.json` にある `accessToken`。
+   macOS は `~/.cursor/auth.json`、Windows は `%APPDATA%\Cursor\auth.json`、
+   それ以外は `$XDG_CONFIG_HOME/cursor/auth.json`（既定は `~/.config/cursor/auth.json`）。
+
+Linux と Windows では、agent CLI が OS のシークレットストアに保存したトークンを ccstatuskit は読まない。その場合モジュールは非表示のままになる。
+トークンが出力、ログ、キャッシュに現れることはない。
+
+キャッシュを最新の値で直せる取得元がないため、次の場合は古い数値を出さずに非表示にする。
+
+- キャッシュが `cache_ttl` の 12 倍（既定で 1 時間）より古いとき。更新が失敗し続けるとこうなる
+- キャッシュ内の請求サイクルが終わっているとき
+- 支出ベースの enterprise プランのように、ペイロードにプランの利用状況がないとき
+
+`disabled`、`style`、`auto_refresh`、`cache_dir` は `[usage]` と同じように働く。
 
 ## カスタムモジュール
 
@@ -159,6 +215,7 @@ ccstatuskit doctor
 
 解決された config パス、TOML と format テンプレートのエラー、不正な style と palette、
 未知のモジュール名、テーブルのない custom 参照、scoped usage の認証情報とキャッシュ状態を報告する。
+`format` が `$cursor` を使うときは、Cursor の認証情報とキャッシュ状態も報告する。
 エラーは exit 1、警告（単に非表示になるだけのもの）は exit 0 になる。
 
 ## エラー時の挙動

@@ -16,8 +16,20 @@ Claude Code OAuth token to query the usage endpoint:
   never touch the network.
 - The token is never written to the cache, the statusline output, logs,
   or error messages. The disk cache stores only the API response body.
-- With `scoped` unset (the default), ccstatuskit reads no credentials at
-  all and performs no network I/O.
+
+The optional `$cursor` module reads the Cursor agent CLI's access token to
+query Cursor's usage endpoint:
+
+- The token is read at fetch time from the `cursor-access-token` Keychain
+  item on macOS, or from the agent CLI's `auth.json`. These are the places
+  the Cursor agent CLI itself stores it.
+- Fetches happen only in the detached `--refresh-cursor` process. The
+  request follows no redirects, so the token goes only to `api2.cursor.sh`.
+- The token is never written to the cache, the statusline output, logs,
+  or error messages. The disk cache stores only the API response body.
+
+With `scoped` unset and no `$cursor` in `format` (the defaults),
+ccstatuskit reads no credentials at all and performs no network I/O.
 
 Custom modules (`[custom.x]`) run arbitrary user-configured commands with
 the user's own privileges. ccstatuskit executes only what the user wrote

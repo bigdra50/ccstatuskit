@@ -42,6 +42,7 @@ $ctx $usage
 | `time` | 当前时间与会话时长 | 时长来自 `cost.total_duration_ms` |
 | `project` | 项目类型图标与版本 | Unity、Node/React/Vue/Next、Rust、Go、Python、.NET、Ruby、Java、Kotlin、PHP、Swift |
 | `usage` | Claude 配额窗口 | 见下文 |
+| `cursor` | Cursor 订阅各配额池的使用率 | 见下文 |
 
 每个内置模块都支持两个通用选项：
 
@@ -90,6 +91,7 @@ cache_ttl = 120          # scoped 缓存的新鲜度（秒）
 Claude Code 自身使用的同一非官方端点。
 独立的 `ccstatuskit --refresh-usage` 进程负责刷新
 stale-while-revalidate 磁盘缓存，渲染只读磁盘。
+刷新失败后，每个 `cache_ttl` 只重试一次。
 5 小时与 7 天窗口在 stdin 提供时以 stdin 为准，缓存只补充 stdin 缺少的窗口。
 **该数据源属于非官方接口，可能随时失效。**
 
@@ -114,6 +116,60 @@ stale-while-revalidate 磁盘缓存，渲染只读磁盘。
 
 高级选项：`auto_refresh = false` 关闭后台刷新，
 `cache_dir` 覆盖缓存位置（默认 `$XDG_CACHE_HOME/ccstatuskit`）。
+
+## Cursor 配额
+
+```toml
+format = "$model $directory $git\n$ctx $usage $cursor"
+
+[cursor]
+only = ["api", "incl"]   # 筛选要显示的配额池
+show_reset = true        # 追加显示计费周期的结束时间
+cache_ttl = 300          # 缓存的新鲜度（秒）
+```
+
+`$cursor` 显示当前计费周期内 Cursor 订阅各配额池的使用比例，例如 `cursor api 42% auto 3% incl 18%`。
+通过 Cursor 的 `agent` CLI 运行的指定模型（如 Gemini、GPT）消耗 API 配额池，因此 API 排在最前。
+该模块需显式开启：只有 `format` 中包含 `$cursor` 时才会渲染。
+
+| 标签 | 配额池 |
+| --- | --- |
+| `api` | API 配额池。指定模型消耗的就是它 |
+| `auto` | Auto 配额池 |
+| `incl` | 订阅所含用量的整体 |
+
+每个配额池使用与 usage 模块相同的阈值：80% 起显示 ⚠ 并变为橙色，95% 起显示 ⛔ 并变为红色。
+段的颜色取所显示配额池中最高的一级。
+
+`only` 可填 `"api"`、`"auto"` 或 `"incl"`（别名 `"included"`、`"total"`），不区分大小写。
+空列表显示全部。不匹配任何配额池的列表会隐藏模块。
+
+`show_reset = true` 会以本地时间追加计费周期的结束时间，例如 `→Feb 15 21:00`。
+格式与 `[usage] show_reset` 相同。
+
+独立的 `ccstatuskit --refresh-cursor` 进程从 Cursor agent CLI 的 `/usage` 命令所用的同一仪表盘端点获取数值，
+并写入缓存目录中的 `cursor.json`。
+渲染只读磁盘。
+刷新失败后，每个 `cache_ttl`（默认 300）只重试一次。
+**该端点属于非官方接口，可能随时失效。**
+
+刷新使用 Cursor agent CLI 登录时保存的 token：
+
+1. macOS 上为钥匙串项 `cursor-access-token`。
+2. 所有系统上为 agent CLI 的 `auth.json` 中的 `accessToken`：
+   macOS 为 `~/.cursor/auth.json`，Windows 为 `%APPDATA%\Cursor\auth.json`，
+   其他系统为 `$XDG_CONFIG_HOME/cursor/auth.json`（默认 `~/.config/cursor/auth.json`）。
+
+在 Linux 与 Windows 上，ccstatuskit 不读取 agent CLI 保存在系统密钥库中的 token，此时模块保持隐藏。
+token 不会出现在任何输出、日志或缓存中。
+
+由于没有实时数据源能纠正缓存，以下情况下模块会隐藏，而不是显示旧数值：
+
+- 缓存比 `cache_ttl` 的 12 倍（默认 1 小时）更旧时，即刷新持续失败时
+- 缓存中的计费周期已经结束时
+- 载荷中没有订阅用量时，例如按支出计费的企业订阅
+
+`disabled`、`style`、`auto_refresh` 与 `cache_dir` 的作用与 `[usage]` 中相同。
 
 ## 自定义模块
 
@@ -153,7 +209,8 @@ ccstatuskit doctor
 ```
 
 它报告解析出的配置路径、TOML 与 format 模板错误、非法的 style 与 palette 条目、
-未知模块名、缺少表的 custom 引用，以及 scoped usage 的凭据与缓存状态。
+未知模块名、缺少表的 custom 引用、scoped usage 的凭据与缓存状态，
+以及 `format` 使用 `$cursor` 时 Cursor 的凭据与缓存状态。
 错误以 exit 1 退出；警告（只是被隐藏的内容）以 exit 0 退出。
 
 ## 出错时的行为
