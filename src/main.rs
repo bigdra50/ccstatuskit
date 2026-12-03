@@ -3,6 +3,7 @@ use ccstatuskit::context::Context;
 use ccstatuskit::engine::{EngineOptions, render_rows};
 use ccstatuskit::format::parse_format;
 use ccstatuskit::probes::RealProbes;
+use ccstatuskit::refresh;
 use ccstatuskit::runner::BuiltinRunner;
 use std::io::{Read, Write};
 use std::sync::Arc;
@@ -17,8 +18,8 @@ fn main() {
     make_std_handles_uninheritable();
 
     match std::env::args().nth(1).as_deref() {
-        Some("--refresh-usage") => {
-            ccstatuskit::refresh::run();
+        Some(flag) if flag == refresh::CLAUDE_USAGE.flag => {
+            refresh::run_usage();
             return;
         }
         Some("--version" | "-V") => {

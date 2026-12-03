@@ -9,6 +9,7 @@ mod git;
 mod memory;
 mod model;
 mod project;
+mod quota;
 mod time;
 mod usage;
 

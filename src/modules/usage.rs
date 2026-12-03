@@ -6,21 +6,14 @@
 //! `--refresh-usage` background process, which talks to an unofficial
 //! endpoint — data is served from disk here, never fetched inline.
 
+use super::quota::{Severity, reset_text};
 use crate::config::{Config, UsageConfig, default_cache_dir};
 use crate::context::Context;
 use crate::probes::Probes;
+use crate::refresh::CLAUDE_USAGE;
 use crate::segment::Segment;
-use crate::theme;
 use chrono::{DateTime, Duration as ChronoDuration, TimeZone, Utc};
-use std::process::Stdio;
-use std::time::{Duration, SystemTime};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Severity {
-    Normal,
-    Warning,
-    Critical,
-}
+use std::time::Duration;
 
 /// Which quota window a reading belongs to. Only weekly windows have a
 /// pace: the request is about burning the 7-day quota evenly.
@@ -66,7 +59,8 @@ pub fn render(context: &Context, config: &Config, probes: &dyn Probes) -> Option
             _ => None,
         };
         let reset = match (cfg.show_reset, w.resets_at) {
-            (true, Some(at)) => reset_text(at, probes),
+            // The longest Claude window is 7 days.
+            (true, Some(at)) => reset_text(at, probes, ChronoDuration::days(8)),
             _ => None,
         };
         let over_pace = pace.is_some_and(|p| w.percent > p);
@@ -92,27 +86,18 @@ pub fn render(context: &Context, config: &Config, probes: &dyn Probes) -> Option
         })
         .collect::<Vec<_>>()
         .join(" \u{b7} ");
-    let style = match color {
-        Severity::Critical => theme::RED,
-        Severity::Warning => theme::ORANGE,
-        Severity::Normal => theme::GRAY,
-    };
-    Some(Segment::styled(text, style))
+    Some(Segment::styled(text, color.style()))
 }
 
 /// `wk 50%▾13⚠`: label, percent, the signed distance to `pace` when known,
 /// then the threshold mark.
 fn window_text(window: &Window, pace: Option<u32>) -> String {
-    let mark = match window.severity {
-        Severity::Normal => "",
-        Severity::Warning => "\u{26a0}",  // ⚠
-        Severity::Critical => "\u{26d4}", // ⛔
-    };
     let delta = match pace {
         Some(p) if window.percent <= p => format!("\u{25be}{}", p - window.percent), // ▾
         Some(p) => format!("\u{25b4}{}", window.percent - p),                        // ▴
         None => String::new(),
     };
+    let mark = window.severity.mark();
     format!("{} {}%{}{}", window.label, window.percent, delta, mark)
 }
 
@@ -128,37 +113,6 @@ fn weekly_pace(resets: DateTime<Utc>, now: DateTime<Utc>) -> Option<u32> {
     }
     let elapsed = week - remaining;
     Some(((elapsed * 200 + week) / (2 * week)) as u32)
-}
-
-/// Local reset time, formatted for its horizon: `16:00` within 24 hours,
-/// `Fri 16:00` under 6 days, `Feb 7 16:00` beyond that (a same-weekday reset
-/// ~7 days out would read as already past). `None` when the instant is
-/// already past or more than 8 days out: stale caches and unit drift
-/// (e.g. epoch milliseconds) land there, and the longest real window is
-/// 7 days, so rendering those would present garbage as a plausible time.
-fn reset_text(resets: DateTime<Utc>, probes: &dyn Probes) -> Option<String> {
-    let delta = resets.signed_duration_since(probes.now_utc());
-    if delta < ChronoDuration::zero() || delta > ChronoDuration::days(8) {
-        return None;
-    }
-    let format = if delta < ChronoDuration::hours(24) {
-        "%H:%M"
-    } else if delta < ChronoDuration::days(6) {
-        "%a %H:%M"
-    } else {
-        "%b %-d %H:%M"
-    };
-    Some(probes.to_local(resets).format(format).to_string())
-}
-
-fn severity_from_percent(percent: f64) -> Severity {
-    if percent >= 95.0 {
-        Severity::Critical
-    } else if percent >= 80.0 {
-        Severity::Warning
-    } else {
-        Severity::Normal
-    }
 }
 
 /// Replaces cached windows with the stdin window of the same label, and puts
@@ -193,7 +147,7 @@ fn stdin_windows(context: &Context) -> Vec<Window> {
                     period,
                     label: label.to_string(),
                     percent: percent.round() as u32,
-                    severity: severity_from_percent(percent),
+                    severity: Severity::from_percent(percent),
                     resets_at: w
                         .resets_at
                         .and_then(|epoch| Utc.timestamp_opt(epoch, 0).single()),
@@ -206,24 +160,13 @@ fn stdin_windows(context: &Context) -> Vec<Window> {
     windows
 }
 
-/// Reads the scoped-quota cache; spawns a background refresh when stale.
+/// Reads the scoped-quota cache (stale-while-revalidate).
 /// Returns `None` (→ stdin fallback) when the cache is missing or unusable.
 fn scoped_windows(cfg: &UsageConfig, cc_version: Option<&str>) -> Option<Vec<Window>> {
     let dir = cfg.cache_dir.clone().or_else(default_cache_dir)?;
-    let path = dir.join("usage.json");
-
     let ttl = Duration::from_secs(cfg.cache_ttl.unwrap_or(120));
-    let fresh = std::fs::metadata(&path)
-        .ok()
-        .and_then(|m| m.modified().ok())
-        .and_then(|t| SystemTime::now().duration_since(t).ok())
-        .is_some_and(|age| age < ttl);
-    if !fresh && cfg.auto_refresh {
-        spawn_refresh(cc_version);
-    }
-
-    // Stale-while-revalidate: serve whatever is on disk right now.
-    let body = std::fs::read_to_string(&path).ok()?;
+    let envs = cc_version.map(|version| ("CCSTATUSKIT_CC_VERSION", version));
+    let body = CLAUDE_USAGE.read(&dir, ttl, cfg.auto_refresh, envs.as_slice())?;
     let doc: serde_json::Value = serde_json::from_str(&body).ok()?;
     let limits = doc.get("limits")?.as_array()?;
 
@@ -289,19 +232,4 @@ fn matches_only(label: &str, only: &[String]) -> bool {
             _ => label_lower.contains(&entry),
         }
     })
-}
-
-fn spawn_refresh(cc_version: Option<&str>) {
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
-    let mut cmd = std::process::Command::new(exe);
-    cmd.arg("--refresh-usage")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    if let Some(version) = cc_version {
-        cmd.env("CCSTATUSKIT_CC_VERSION", version);
-    }
-    let _ = cmd.spawn();
 }
