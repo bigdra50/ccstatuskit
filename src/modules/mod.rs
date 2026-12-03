@@ -3,6 +3,7 @@
 //! hides the module rather than erroring (fail-soft).
 
 mod ctx;
+pub(crate) mod cursor;
 pub mod custom;
 mod directory;
 mod git;
@@ -28,10 +29,11 @@ pub enum BuiltinModule {
     Time,
     Project,
     Usage,
+    Cursor,
 }
 
 impl BuiltinModule {
-    pub const ALL: [BuiltinModule; 8] = [
+    pub const ALL: [BuiltinModule; 9] = [
         Self::Model,
         Self::Directory,
         Self::Git,
@@ -40,6 +42,7 @@ impl BuiltinModule {
         Self::Time,
         Self::Project,
         Self::Usage,
+        Self::Cursor,
     ];
 
     pub fn name(self) -> &'static str {
@@ -52,6 +55,7 @@ impl BuiltinModule {
             Self::Time => "time",
             Self::Project => "project",
             Self::Usage => "usage",
+            Self::Cursor => "cursor",
         }
     }
 
@@ -65,12 +69,14 @@ impl BuiltinModule {
             "time" => Self::Time,
             "project" => Self::Project,
             "usage" => Self::Usage,
+            "cursor" => Self::Cursor,
             _ => return None,
         })
     }
 
-    /// Renders with a default config. Only `usage` reads module-specific
-    /// config; use [`BuiltinModule::render_with`] when it matters.
+    /// Renders with a default config. Only `usage` and `cursor` read
+    /// module-specific config; use [`BuiltinModule::render_with`] when it
+    /// matters.
     pub fn render(self, context: &Context, probes: &dyn Probes) -> Option<Segment> {
         self.render_with(context, &Config::default(), probes)
     }
@@ -90,6 +96,7 @@ impl BuiltinModule {
             Self::Time => time::render(context, probes),
             Self::Project => project::render(context, probes),
             Self::Usage => usage::render(context, config, probes),
+            Self::Cursor => cursor::render(config, probes),
         }
     }
 }

@@ -10,9 +10,11 @@ keywords = ["claude-code", "statusline", "cli"]
 categories = ["command-line-utilities"]
 
 [features]
-default = ["scoped-usage"]
+default = ["scoped-usage", "cursor-usage"]
 # Per-model quota fetch from the unofficial OAuth usage endpoint.
 scoped-usage = ["dep:ureq"]
+# Cursor plan-usage fetch from the unofficial Cursor dashboard endpoint.
+cursor-usage = ["dep:ureq"]
 
 [dependencies]
 anstyle = "1"

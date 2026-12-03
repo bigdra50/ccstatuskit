@@ -160,6 +160,7 @@ fn builtin_names_resolve() {
         "time",
         "project",
         "usage",
+        "cursor",
     ] {
         assert!(BuiltinModule::from_name(name).is_some(), "missing: {name}");
     }

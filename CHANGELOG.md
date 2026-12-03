@@ -8,6 +8,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `$cursor`: Cursor plan usage for the current billing cycle, such as
+  `cursor api 42% auto 3% incl 18%`. Named models run through Cursor's
+  `agent` CLI draw on the API pool. The numbers come from an unofficial
+  Cursor dashboard endpoint through the same background-refreshed cache as
+  scoped usage, using the token the Cursor agent CLI stores (macOS
+  keychain or its `auth.json`). Opt in by adding `$cursor` to `format`.
+  `[cursor]` takes `only`, `show_reset`, `cache_ttl`, `auto_refresh` and
+  `cache_dir`. `ccstatuskit doctor` reports its credential and cache state
 - `[usage] show_reset = true` appends each quota window's reset time in
   local time: `→16:00` when the reset lands within the next 24 hours,
   `→Fri 16:00` up to 6 days out, `→Feb 7 16:00` beyond that. Stale or

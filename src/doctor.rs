@@ -9,9 +9,10 @@ use crate::config::{Config, default_cache_dir, resolved_config_path};
 use crate::format::{ModuleRef, Token, parse_format};
 use crate::modules::BuiltinModule;
 use crate::modules::custom::default_shell;
+use crate::refresh::{CLAUDE_USAGE, CURSOR_USAGE, Source};
 use crate::style::parse_style;
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub struct Report {
     pub text: String,
@@ -45,6 +46,9 @@ pub fn run() -> Report {
     check_styles(&mut report, &config);
     check_custom(&mut report, &config);
     check_usage(&mut report, &config);
+    check_cursor(&mut report, &config, || {
+        crate::auth::read_cursor_token().is_some()
+    });
 
     let _ = writeln!(
         report.text,
@@ -172,11 +176,51 @@ fn check_usage(report: &mut Report, config: &Config) {
              per-model windows will fall back to stdin data",
         );
     }
-    let Some(dir) = config.usage.cache_dir.clone().or_else(default_cache_dir) else {
-        report.warn("scoped usage: no cache directory could be resolved");
+    check_cache(
+        report,
+        "scoped usage",
+        config.usage.cache_dir.clone(),
+        &CLAUDE_USAGE,
+    );
+}
+
+/// `has_token` looks the Cursor token up; it runs only when `$cursor` can
+/// render.
+fn check_cursor(report: &mut Report, config: &Config, has_token: impl FnOnce() -> bool) {
+    if config.cursor.disabled || !format_uses(config, BuiltinModule::Cursor) {
+        return;
+    }
+    if has_token() {
+        report.ok("cursor: Cursor credentials found");
+    } else {
+        report.warn(
+            "cursor: no Cursor credentials found (the Cursor agent CLI's macOS \
+             keychain item or auth.json) — the module stays hidden",
+        );
+    }
+    check_cache(
+        report,
+        "cursor",
+        config.cursor.cache_dir.clone(),
+        &CURSOR_USAGE,
+    );
+}
+
+fn format_uses(config: &Config, module: BuiltinModule) -> bool {
+    let Ok(rows) = parse_format(config.format()) else {
+        return false;
+    };
+    rows.iter().flatten().any(
+        |token| matches!(token, Token::Module(ModuleRef::Builtin(name)) if name == module.name()),
+    )
+}
+
+fn check_cache(report: &mut Report, label: &str, cache_dir: Option<PathBuf>, source: &Source) {
+    let Some(dir) = cache_dir.or_else(default_cache_dir) else {
+        report.warn(&format!("{label}: no cache directory could be resolved"));
         return;
     };
-    let cache = dir.join("usage.json");
+    let cache = dir.join(source.cache_file);
     if let Ok(meta) = std::fs::metadata(&cache) {
         let age = meta
             .modified()
@@ -184,14 +228,13 @@ fn check_usage(report: &mut Report, config: &Config) {
             .and_then(|t| std::time::SystemTime::now().duration_since(t).ok())
             .map(|d| d.as_secs());
         match age {
-            Some(secs) => report.ok(&format!(
-                "scoped usage cache: {} ({secs}s old)",
-                cache.display()
-            )),
-            None => report.ok(&format!("scoped usage cache: {}", cache.display())),
+            Some(secs) => report.ok(&format!("{label} cache: {} ({secs}s old)", cache.display())),
+            None => report.ok(&format!("{label} cache: {}", cache.display())),
         }
     } else {
-        report.ok("scoped usage cache: not yet populated (the first render refreshes it)");
+        report.ok(&format!(
+            "{label} cache: not yet populated (the first render refreshes it)"
+        ));
     }
 }
 
@@ -215,4 +258,81 @@ fn on_path(program: &str) -> bool {
         }
         false
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Report, check_cursor};
+    use crate::config::{Config, CursorConfig};
+    use std::path::Path;
+
+    fn report() -> Report {
+        Report {
+            text: String::new(),
+            errors: 0,
+            warnings: 0,
+        }
+    }
+
+    fn config(format: &str, dir: &Path) -> Config {
+        Config {
+            format: Some(format.to_string()),
+            cursor: CursorConfig {
+                cache_dir: Some(dir.to_path_buf()),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn cursor_is_checked_only_when_it_can_render() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut disabled = config("$cursor", dir.path());
+        disabled.cursor.disabled = true;
+        for config in [config("$model $usage", dir.path()), disabled] {
+            let mut report = report();
+            check_cursor(&mut report, &config, || {
+                panic!("token read for an unused module")
+            });
+            assert_eq!(report.text, "");
+        }
+    }
+
+    #[test]
+    fn cursor_reports_found_credentials_and_an_empty_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut report = report();
+        check_cursor(&mut report, &config("$model $cursor", dir.path()), || true);
+        assert_eq!(report.warnings, 0, "{}", report.text);
+        assert!(
+            report.text.contains("Cursor credentials found"),
+            "{}",
+            report.text
+        );
+        assert!(report.text.contains("not yet populated"), "{}", report.text);
+    }
+
+    #[test]
+    fn cursor_without_credentials_is_a_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut report = report();
+        check_cursor(&mut report, &config("$cursor", dir.path()), || false);
+        assert_eq!(report.warnings, 1, "{}", report.text);
+        assert!(
+            report.text.contains("no Cursor credentials"),
+            "{}",
+            report.text
+        );
+    }
+
+    #[test]
+    fn cursor_reports_the_cache_and_its_age() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("cursor.json"), "{}").unwrap();
+        let mut report = report();
+        check_cursor(&mut report, &config("$cursor", dir.path()), || true);
+        assert!(report.text.contains("cursor.json ("), "{}", report.text);
+        assert!(report.text.contains("s old)"), "{}", report.text);
+    }
 }

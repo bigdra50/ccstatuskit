@@ -166,8 +166,8 @@ fn scoped_windows(cfg: &UsageConfig, cc_version: Option<&str>) -> Option<Vec<Win
     let dir = cfg.cache_dir.clone().or_else(default_cache_dir)?;
     let ttl = Duration::from_secs(cfg.cache_ttl.unwrap_or(120));
     let envs = cc_version.map(|version| ("CCSTATUSKIT_CC_VERSION", version));
-    let body = CLAUDE_USAGE.read(&dir, ttl, cfg.auto_refresh, envs.as_slice())?;
-    let doc: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let cached = CLAUDE_USAGE.read(&dir, ttl, cfg.auto_refresh, envs.as_slice())?;
+    let doc: serde_json::Value = serde_json::from_str(&cached.body).ok()?;
     let limits = doc.get("limits")?.as_array()?;
 
     let mut windows = Vec::new();

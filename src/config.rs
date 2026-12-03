@@ -25,6 +25,7 @@ pub struct Config {
     pub time: ModuleOverrides,
     pub project: ModuleOverrides,
     pub usage: UsageConfig,
+    pub cursor: CursorConfig,
     pub custom: HashMap<String, CustomModuleConfig>,
 }
 
@@ -70,6 +71,39 @@ impl Default for UsageConfig {
             only: Vec::new(),
             show_reset: false,
             show_pace: false,
+            cache_ttl: None,
+            auto_refresh: true,
+            cache_dir: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct CursorConfig {
+    pub disabled: bool,
+    pub style: Option<String>,
+    /// Pool filter: "api", "auto", or "incl" (aliases "included", "total").
+    /// Empty shows every pool.
+    pub only: Vec<String>,
+    /// Append the billing cycle's end in local time.
+    pub show_reset: bool,
+    /// Cache freshness in seconds. A cache older than 12 times this hides
+    /// the module.
+    pub cache_ttl: Option<u64>,
+    /// Spawn a background refresh when the cache is stale.
+    pub auto_refresh: bool,
+    /// Cache directory override (defaults to the XDG cache dir).
+    pub cache_dir: Option<PathBuf>,
+}
+
+impl Default for CursorConfig {
+    fn default() -> Self {
+        CursorConfig {
+            disabled: false,
+            style: None,
+            only: Vec::new(),
+            show_reset: false,
             cache_ttl: None,
             auto_refresh: true,
             cache_dir: None,
@@ -125,6 +159,7 @@ impl Config {
             BuiltinModule::Time => generic(&self.time),
             BuiltinModule::Project => generic(&self.project),
             BuiltinModule::Usage => (self.usage.disabled, self.usage.style.as_deref()),
+            BuiltinModule::Cursor => (self.cursor.disabled, self.cursor.style.as_deref()),
         }
     }
 }

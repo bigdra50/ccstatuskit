@@ -22,6 +22,10 @@ fn main() {
             refresh::run_usage();
             return;
         }
+        Some(flag) if flag == refresh::CURSOR_USAGE.flag => {
+            refresh::run_cursor();
+            return;
+        }
         Some("--version" | "-V") => {
             println!("ccstatuskit {}", env!("CARGO_PKG_VERSION"));
             return;
@@ -116,6 +120,7 @@ USAGE:
     ccstatuskit --version | -V         print the version
     ccstatuskit --help | -h            print this help
     ccstatuskit --refresh-usage        refresh the scoped-usage cache (internal)
+    ccstatuskit --refresh-cursor       refresh the Cursor usage cache (internal)
 
 Docs: https://github.com/bigdra50/ccstatuskit",
         env!("CARGO_PKG_VERSION")

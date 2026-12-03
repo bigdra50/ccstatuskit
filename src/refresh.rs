@@ -33,6 +33,22 @@ pub const CLAUDE_USAGE: Source = Source {
     flag: "--refresh-usage",
 };
 
+/// Cursor plan usage, from the dashboard endpoint the Cursor agent CLI's
+/// `/usage` command uses.
+pub const CURSOR_USAGE: Source = Source {
+    cache_file: "cursor.json",
+    lock_dir: "cursor-refresh.lock.d",
+    attempt_marker: "cursor.attempt",
+    flag: "--refresh-cursor",
+};
+
+/// A cache read: the body as it is on disk, and how long ago a refresh
+/// last wrote it (`None` when the mtime is unreadable or in the future).
+pub struct Cached {
+    pub body: String,
+    pub age: Option<Duration>,
+}
+
 impl Source {
     /// Serves the cache as it is on disk, after spawning a background
     /// refresh when [`should_spawn`] says one is due. `envs` go to the
@@ -43,15 +59,20 @@ impl Source {
         ttl: Duration,
         auto_refresh: bool,
         envs: &[(&str, &str)],
-    ) -> Option<String> {
+    ) -> Option<Cached> {
         let path = dir.join(self.cache_file);
         let marker = dir.join(self.attempt_marker);
+        let cache_age = age(&path);
         // No marker, no spawn: a directory the render cannot write to is
         // one the refresh cannot write its cache to either.
-        if auto_refresh && should_spawn(age(&path), age(&marker), ttl) && touch(dir, &marker) {
+        if auto_refresh && should_spawn(cache_age, age(&marker), ttl) && touch(dir, &marker) {
             self.spawn(envs);
         }
-        std::fs::read_to_string(path).ok()
+        let body = std::fs::read_to_string(path).ok()?;
+        Some(Cached {
+            body,
+            age: cache_age,
+        })
     }
 
     fn spawn(&self, envs: &[(&str, &str)]) {
@@ -154,6 +175,39 @@ fn fetch_usage() -> Option<String> {
         .set("Content-Type", "application/json")
         .timeout(Duration::from_secs(6))
         .call()
+        .ok()?
+        .into_string()
+        .ok()
+}
+
+/// `ccstatuskit --refresh-cursor`.
+pub fn run_cursor() {
+    #[cfg(feature = "cursor-usage")]
+    {
+        let config = crate::config::Config::load();
+        if let Some(dir) = config
+            .cursor
+            .cache_dir
+            .or_else(crate::config::default_cache_dir)
+        {
+            CURSOR_USAGE.refresh(&dir, fetch_cursor, crate::modules::cursor::is_usable);
+        }
+    }
+}
+
+#[cfg(feature = "cursor-usage")]
+fn fetch_cursor() -> Option<String> {
+    let token = crate::auth::read_cursor_token()?;
+    // A redirect must never carry the token to another host.
+    ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout(Duration::from_secs(6))
+        .build()
+        .post("https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage")
+        .set("Authorization", &format!("Bearer {token}"))
+        .set("Content-Type", "application/json")
+        .set("Connect-Protocol-Version", "1")
+        .send_string("{}")
         .ok()?
         .into_string()
         .ok()
