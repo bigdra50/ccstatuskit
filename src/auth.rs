@@ -123,7 +123,6 @@ fn cursor_token_from_keychain_with(security: impl Fn(&[&str]) -> Option<String>)
     (!token.is_empty()).then(|| token.to_string())
 }
 
-/// Where the agent CLI keeps its credentials file on this OS.
 fn cursor_auth_path(
     home: Option<PathBuf>,
     appdata: Option<PathBuf>,
@@ -139,8 +138,6 @@ fn cursor_auth_path(
     }
 }
 
-/// `accessToken` from the credentials file. A file whose token lives in
-/// the OS secret store (`"storedIn": "os-secret-store"`) has none.
 fn cursor_token_from_auth_json(body: &str) -> Option<String> {
     let doc: serde_json::Value = serde_json::from_str(body).ok()?;
     doc.get("accessToken")?

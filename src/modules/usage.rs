@@ -15,6 +15,8 @@ use crate::segment::Segment;
 use chrono::{DateTime, Duration as ChronoDuration, TimeZone, Utc};
 use std::time::Duration;
 
+const RESET_HORIZON: ChronoDuration = ChronoDuration::days(8);
+
 /// Which quota window a reading belongs to. Only weekly windows have a
 /// pace: the request is about burning the 7-day quota evenly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,8 +61,7 @@ pub fn render(context: &Context, config: &Config, probes: &dyn Probes) -> Option
             _ => None,
         };
         let reset = match (cfg.show_reset, w.resets_at) {
-            // The longest Claude window is 7 days.
-            (true, Some(at)) => reset_text(at, probes, ChronoDuration::days(8)),
+            (true, Some(at)) => reset_text(at, probes, RESET_HORIZON),
             _ => None,
         };
         let over_pace = pace.is_some_and(|p| w.percent > p);
@@ -160,7 +161,6 @@ fn stdin_windows(context: &Context) -> Vec<Window> {
     windows
 }
 
-/// Reads the scoped-quota cache (stale-while-revalidate).
 /// Returns `None` (→ stdin fallback) when the cache is missing or unusable.
 fn scoped_windows(cfg: &UsageConfig, cc_version: Option<&str>) -> Option<Vec<Window>> {
     let dir = cfg.cache_dir.clone().or_else(default_cache_dir)?;

@@ -1,12 +1,3 @@
-//! Cursor plan usage: how much of each Cursor quota pool the current
-//! billing cycle has used. Named models run through Cursor's `agent` CLI
-//! draw on the API pool.
-//!
-//! No stdin source exists, so the numbers come only from the
-//! stale-while-revalidate cache that `ccstatuskit --refresh-cursor` fills
-//! from an unofficial dashboard endpoint. Old numbers hide instead of
-//! showing as current.
-
 use super::quota::{Severity, reset_text};
 use crate::config::{Config, default_cache_dir};
 use crate::probes::Probes;
@@ -16,7 +7,9 @@ use chrono::{DateTime, Duration as ChronoDuration, TimeZone, Utc};
 use serde_json::Value;
 use std::time::Duration;
 
-/// A quota pool. The API pool gates named models, so it leads.
+const STALE_AFTER_TTLS: u32 = 12;
+const BILLING_CYCLE_HORIZON: ChronoDuration = ChronoDuration::days(32);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pool {
     Api,
@@ -35,7 +28,6 @@ impl Pool {
         }
     }
 
-    /// Whether an `only` entry names this pool, ignoring case.
     fn named_by(self, entry: &str) -> bool {
         let entry = entry.to_lowercase();
         match self {
@@ -47,8 +39,7 @@ impl Pool {
 }
 
 struct CursorUsage {
-    /// Percent used per pool, in `Pool::ORDER`.
-    pools: [(Pool, f64); 3],
+    percent_used: [(Pool, f64); 3],
     cycle_end: Option<DateTime<Utc>>,
 }
 
@@ -57,19 +48,19 @@ pub fn render(config: &Config, probes: &dyn Probes) -> Option<Segment> {
     let dir = cfg.cache_dir.clone().or_else(default_cache_dir)?;
     let ttl = Duration::from_secs(cfg.cache_ttl.unwrap_or(300));
     let cached = CURSOR_USAGE.read(&dir, ttl, cfg.auto_refresh, &[])?;
-    // A refresh that keeps failing must not freeze old numbers on screen.
-    let recent = cached.age.is_some_and(|age| age <= ttl.saturating_mul(12));
+    let recent = cached
+        .age
+        .is_some_and(|age| age <= ttl.saturating_mul(STALE_AFTER_TTLS));
     if !recent {
         return None;
     }
     let usage = parse(&cached.body)?;
-    // The numbers of a finished cycle say nothing about the current one.
     if usage.cycle_end.is_some_and(|end| end <= probes.now_utc()) {
         return None;
     }
 
     let shown: Vec<(Pool, f64)> = usage
-        .pools
+        .percent_used
         .into_iter()
         .filter(|(pool, _)| cfg.only.is_empty() || cfg.only.iter().any(|e| pool.named_by(e)))
         .collect();
@@ -84,9 +75,8 @@ pub fn render(config: &Config, probes: &dyn Probes) -> Option<Segment> {
         let percent = percent.round() as u32;
         text.push_str(&format!(" {} {percent}%{}", pool.label(), severity.mark()));
     }
-    // A billing cycle is a month long.
     let reset = match (cfg.show_reset, usage.cycle_end) {
-        (true, Some(end)) => reset_text(end, probes, ChronoDuration::days(32)),
+        (true, Some(end)) => reset_text(end, probes, BILLING_CYCLE_HORIZON),
         _ => None,
     };
     if let Some(reset) = reset {
@@ -95,7 +85,6 @@ pub fn render(config: &Config, probes: &dyn Probes) -> Option<Segment> {
     Some(Segment::styled(text, color.style()))
 }
 
-/// Whether a fetched body is worth caching.
 #[cfg_attr(not(feature = "cursor-usage"), allow(dead_code))]
 pub(crate) fn is_usable(body: &str) -> bool {
     parse(body).is_some()
@@ -115,7 +104,7 @@ fn parse(body: &str) -> Option<CursorUsage> {
             _ => 0.0,
         }
     });
-    let pools = Pool::ORDER.map(|pool| {
+    let percent_used = Pool::ORDER.map(|pool| {
         let percent = match pool {
             Pool::Api => field("apiPercentUsed").unwrap_or(0.0),
             Pool::Auto => field("autoPercentUsed").unwrap_or(0.0),
@@ -128,7 +117,10 @@ fn parse(body: &str) -> Option<CursorUsage> {
         .and_then(number)
         .filter(|ms| *ms > 0.0)
         .and_then(|ms| Utc.timestamp_millis_opt(ms as i64).single());
-    Some(CursorUsage { pools, cycle_end })
+    Some(CursorUsage {
+        percent_used,
+        cycle_end,
+    })
 }
 
 /// A finite JSON number, or a string holding one: proto3 JSON sends int64

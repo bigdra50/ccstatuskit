@@ -184,8 +184,6 @@ fn check_usage(report: &mut Report, config: &Config) {
     );
 }
 
-/// `has_token` looks the Cursor token up; it runs only when `$cursor` can
-/// render.
 fn check_cursor(report: &mut Report, config: &Config, has_token: impl FnOnce() -> bool) {
     if config.cursor.disabled || !format_uses(config, BuiltinModule::Cursor) {
         return;

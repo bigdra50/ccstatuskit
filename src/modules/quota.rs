@@ -1,10 +1,9 @@
-//! Quota display rules shared by the quota modules: severity thresholds,
-//! their marks and colors, and the local reset-time text.
-
 use crate::probes::Probes;
 use crate::theme;
 use anstyle::Style;
 use chrono::{DateTime, Duration, Utc};
+
+const WEEKDAY_IS_UNAMBIGUOUS_WITHIN: Duration = Duration::days(6);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Severity {
@@ -27,8 +26,8 @@ impl Severity {
     pub(super) fn mark(self) -> &'static str {
         match self {
             Severity::Normal => "",
-            Severity::Warning => "\u{26a0}",  // ⚠
-            Severity::Critical => "\u{26d4}", // ⛔
+            Severity::Warning => "⚠",
+            Severity::Critical => "⛔",
         }
     }
 
@@ -41,24 +40,18 @@ impl Severity {
     }
 }
 
-/// Local reset time, formatted for its horizon: `16:00` within 24 hours,
-/// `Fri 16:00` under 6 days, `Feb 7 16:00` beyond that (a same-weekday reset
-/// ~7 days out would read as already past). `None` when the instant is
-/// already past or beyond `horizon`, the longest real window of the source:
-/// stale caches and unit drift (e.g. epoch milliseconds) land there, and
-/// rendering those would present garbage as a plausible time.
 pub(super) fn reset_text(
     resets: DateTime<Utc>,
     probes: &dyn Probes,
-    horizon: Duration,
+    latest_plausible: Duration,
 ) -> Option<String> {
     let delta = resets.signed_duration_since(probes.now_utc());
-    if delta < Duration::zero() || delta > horizon {
+    if delta < Duration::zero() || delta > latest_plausible {
         return None;
     }
     let format = if delta < Duration::hours(24) {
         "%H:%M"
-    } else if delta < Duration::days(6) {
+    } else if delta < WEEKDAY_IS_UNAMBIGUOUS_WITHIN {
         "%a %H:%M"
     } else {
         "%b %-d %H:%M"

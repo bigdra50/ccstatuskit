@@ -9,9 +9,6 @@ use common::FakeProbes;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-// The fake clock is 2025-02-01 12:00 UTC, displayed at +09:00. The fixture's
-// billing cycle ends 14 days later, 2025-02-15 12:00 UTC.
-
 fn rgb(c: (u8, u8, u8)) -> Style {
     Style::new().fg_color(Some(Color::Rgb(RgbColor(c.0, c.1, c.2))))
 }
@@ -21,6 +18,10 @@ const ORANGE: (u8, u8, u8) = (0xFD, 0x97, 0x1F);
 const RED: (u8, u8, u8) = (0xF9, 0x26, 0x72);
 
 const CACHE_FILE: &str = "cursor.json";
+
+const NOW_MS: u64 = 1_738_411_200_000;
+const AN_HOUR_AGO_MS: u64 = NOW_MS - 3_600_000;
+const CYCLE_END_MS: u64 = NOW_MS + 14 * 86_400_000;
 
 fn fixture() -> String {
     std::fs::read_to_string(format!(
@@ -46,7 +47,6 @@ fn render_config(cursor: CursorConfig) -> Option<Segment> {
     BuiltinModule::Cursor.render_with(&Context::default(), &config, &FakeProbes::default())
 }
 
-/// Renders `body` as a freshly refreshed cache.
 fn render_body(body: &str, cursor: impl FnOnce(&Path) -> CursorConfig) -> Option<Segment> {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join(CACHE_FILE), body).unwrap();
@@ -58,7 +58,7 @@ fn render(body: &str) -> Option<Segment> {
 }
 
 fn plan(plan_usage: &str) -> String {
-    format!(r#"{{"billingCycleEnd":"1739620800000","planUsage":{plan_usage}}}"#)
+    format!(r#"{{"billingCycleEnd":"{CYCLE_END_MS}","planUsage":{plan_usage}}}"#)
 }
 
 #[test]
@@ -132,7 +132,6 @@ fn color_follows_only_the_shown_pools() {
 
 #[test]
 fn omitted_api_and_auto_percents_are_zero() {
-    // proto3 JSON omits zero-valued fields.
     let seg = render(&plan(r#"{"totalPercentUsed":18.2}"#)).unwrap();
     assert_eq!(seg.text, "cursor api 0% auto 0% incl 18%");
 }
@@ -145,16 +144,16 @@ fn an_empty_plan_usage_is_all_zero() {
 
 #[test]
 fn hides_without_plan_usage() {
-    // Spend-based enterprise plans report no plan pools.
-    let body = r#"{"billingCycleEnd":"1739620800000","spendLimitUsage":{"pooledLimit":"100000"}}"#;
-    assert_eq!(render(body), None);
+    let body = format!(
+        r#"{{"billingCycleEnd":"{CYCLE_END_MS}","spendLimitUsage":{{"pooledLimit":"100000"}}}}"#
+    );
+    assert_eq!(render(&body), None);
 }
 
 #[test]
 fn included_falls_back_to_included_spend_over_limit() {
     let seg = render(&plan(r#"{"includedSpend":1500,"limit":2000}"#)).unwrap();
     assert_eq!(seg.text, "cursor api 0% auto 0% incl 75%");
-    // int64 fields arrive as strings in Connect JSON.
     let seg = render(&plan(r#"{"includedSpend":"1500","limit":"2000"}"#)).unwrap();
     assert_eq!(seg.text, "cursor api 0% auto 0% incl 75%");
 }
@@ -177,7 +176,6 @@ fn non_numeric_and_non_finite_percents_count_as_missing() {
 
 #[test]
 fn show_reset_appends_the_cycle_end_two_weeks_out() {
-    // 14 days out: past usage's 8-day cap, inside the 32-day monthly cap.
     let seg = render_body(&fixture(), |dir| CursorConfig {
         show_reset: true,
         ..cursor_config(dir)
@@ -191,8 +189,9 @@ fn show_reset_appends_the_cycle_end_two_weeks_out() {
 
 #[test]
 fn show_reset_accepts_a_numeric_cycle_end() {
-    let body = r#"{"billingCycleEnd":1739620800000,"planUsage":{"totalPercentUsed":18}}"#;
-    let seg = render_body(body, |dir| CursorConfig {
+    let body =
+        format!(r#"{{"billingCycleEnd":{CYCLE_END_MS},"planUsage":{{"totalPercentUsed":18}}}}"#);
+    let seg = render_body(&body, |dir| CursorConfig {
         show_reset: true,
         ..cursor_config(dir)
     })
@@ -226,8 +225,7 @@ fn reset_time_stays_hidden_by_default() {
 
 #[test]
 fn hides_once_the_billing_cycle_has_ended() {
-    // Ending exactly now, and an hour ago.
-    for end in ["1738411200000", "1738407600000"] {
+    for end in [NOW_MS, AN_HOUR_AGO_MS] {
         let body =
             format!(r#"{{"billingCycleEnd":"{end}","planUsage":{{"totalPercentUsed":18}}}}"#);
         assert_eq!(render(&body), None, "cycle end {end}");
@@ -258,7 +256,6 @@ fn a_stale_cache_still_shows_within_twelve_ttls() {
 
 #[test]
 fn hides_a_cache_older_than_twelve_ttls() {
-    // A refresh that keeps failing would otherwise show frozen numbers.
     assert_eq!(render_aged(Duration::from_secs(13 * 300)), None);
 }
 
