@@ -11,8 +11,8 @@
     "totalPercentUsed": 18.2
   },
   "spendLimitUsage": {
-    "individualLimit": 2000,
-    "individualRemaining": 2000
+    "limitType": "user"
   },
-  "displayThreshold": 50
+  "displayThreshold": 50,
+  "enabled": true
 }
